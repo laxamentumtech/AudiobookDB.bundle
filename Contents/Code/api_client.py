@@ -170,6 +170,7 @@ def request_with_retries(url, method=None, headers=None, data=None,
     last_status = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         response = None
+        last_status = None
         try:
             response = HTTP.Request(
                 url, method=method, headers=headers or {}, data=data,
@@ -440,7 +441,12 @@ def resolve_asin_book(asin):
     if not isinstance(book_id, TEXT_TYPE) or not book_id:
         log.warn('ASIN %s lookup returned an unusable response' % asin)
         return (None, None, LOOKUP_UNAVAILABLE)
-    return (data, data.get('matchedReleaseId'), LOOKUP_OK)
+    matched_release_id = data.get('matchedReleaseId')
+    if matched_release_id is not None and (
+            not isinstance(matched_release_id, TEXT_TYPE)):
+        log.warn('ASIN %s lookup returned an unusable response' % asin)
+        return (None, None, LOOKUP_UNAVAILABLE)
+    return (data, matched_release_id, LOOKUP_OK)
 
 
 def resolve_asin_person(asin):
@@ -513,7 +519,24 @@ def get_person_status(person_id):
         status), so a caller can tell a confirmed 404 from an unavailable
         lookup (transport, server, or an unusable response).
     """
-    return make_request_status('%s/people/%s' % (BASE_URL, person_id))
+    data, status = make_request_status(
+        '%s/people/%s' % (BASE_URL, person_id), ASIN_TERMINAL_STATUSES)
+    if status != 200:
+        return (None, status)
+    person_id_value = data.get('id') if isinstance(data, dict) else None
+    external = data.get('external') if isinstance(data, dict) else None
+    if not isinstance(person_id_value, TEXT_TYPE) or not person_id_value:
+        return (None, status)
+    if external is not None:
+        if not isinstance(external, list):
+            return (None, status)
+        for item in external:
+            if not isinstance(item, dict):
+                return (None, status)
+            category = item.get('category')
+            if category is not None and not isinstance(category, dict):
+                return (None, status)
+    return (data, status)
 
 
 def http_error_code(error):

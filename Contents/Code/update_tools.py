@@ -600,8 +600,15 @@ class ArtistUpdateTool(UpdateTool):
                     'untouched.' % (asin, len(hits)))
                 return False
             candidate = hits[0]['id']
-            person = api_client.get_person(candidate)
+            person, detail_status = api_client.get_person_status(candidate)
             if person is None:
+                if detail_status == 404:
+                    log.info('Person %s not found; leaving metadata untouched.'
+                             % candidate)
+                else:
+                    log.warn(
+                        'Person %s detail unavailable; leaving metadata '
+                        'untouched.' % candidate)
                 return False
             confirmed = False
             for ext in person.get('external') or []:

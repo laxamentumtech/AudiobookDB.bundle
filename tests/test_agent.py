@@ -837,18 +837,79 @@ class TestAlbumQuickMatch(unittest.TestCase):
             results.appended[0].id, 'book.WQQDcMBQ3qUT.release.dPL9fC7YnK8X')
         self.assertEqual(results.appended[0].score, 100)
 
-    def test_unresolvable_asin_falls_through(self):
-        install_transport(None)
+    def test_unresolvable_asin_falls_through_to_search(self):
+        mapping = dict(default_mapping())
+        mapping[BASE + '/audiobooks/external/audible/B0AAAAAAAA'] = (404, '')
+        install_transport(load_fixture('search_books_martian.json'), mapping)
         results = _Results()
         agent.AudiobookAlbum().search(
             results,
-            album_media(album='The Martian B0AAAAAAAA'),
+            album_media(album='The Martian [B0AAAAAAAA]'),
             plex_shim.Locale.Language.English,
             True)
-        # B0AAAAAAAA is a valid ten-character ASIN that 404s;
-        # 'The Martian' (3+ chars) triggers a search,
-        # which 404s too -> no results.
-        self.assertEqual(results.appended, [])
+        self.assertEqual(len(results.appended), 1)
+        self.assertEqual(results.appended[0].id, 'book.WQQDcMBQ3qUT')
+        search_reqs = [req for req in HTTP.requests
+                       if req[0] == BASE + '/search']
+        self.assertEqual(len(search_reqs), 1)
+        self.assertEqual(json.loads(search_reqs[0][3])['q'], 'The Martian')
+
+    def test_manual_asin_outage_falls_through_to_search(self):
+        mapping = dict(default_mapping())
+        mapping[BASE + '/audiobooks/external/audible/B00B5HZGUG'] = (500, '')
+        install_transport(load_fixture('search_books_martian.json'), mapping)
+        results = _Results()
+        agent.AudiobookAlbum().search(
+            results,
+            album_media(album='The Martian [B00B5HZGUG]'),
+            plex_shim.Locale.Language.English,
+            True)
+        self.assertEqual(len(results.appended), 1)
+        self.assertEqual(results.appended[0].id, 'book.WQQDcMBQ3qUT')
+        asin_reqs = [req for req in HTTP.requests
+                     if '/audiobooks/external/audible/' in req[0]]
+        self.assertEqual(len(asin_reqs), api_client.MAX_ATTEMPTS)
+        search_reqs = [req for req in HTTP.requests
+                       if req[0] == BASE + '/search']
+        self.assertEqual(len(search_reqs), 1)
+        self.assertEqual(json.loads(search_reqs[0][3])['q'], 'The Martian')
+
+    def test_automatic_typed_asin_outage_falls_through_to_search(self):
+        mapping = dict(default_mapping())
+        mapping[BASE + '/audiobooks/external/audible/B00B5HZGUG'] = (500, '')
+        install_transport(load_fixture('search_books_martian.json'), mapping)
+        results = _Results()
+        agent.AudiobookAlbum().search(
+            results,
+            album_media(album='The Martian [B00B5HZGUG]'),
+            plex_shim.Locale.Language.English,
+            False)
+        self.assertEqual(len(results.appended), 1)
+        self.assertEqual(results.appended[0].id, 'book.WQQDcMBQ3qUT')
+        search_reqs = [req for req in HTTP.requests
+                       if req[0] == BASE + '/search']
+        self.assertEqual(len(search_reqs), 1)
+        self.assertEqual(json.loads(search_reqs[0][3])['q'], 'The Martian')
+
+    def test_filename_asin_outage_falls_through_to_search(self):
+        mapping = dict(default_mapping())
+        mapping[BASE + '/audiobooks/external/audible/B00B5HZGUG'] = (500, '')
+        install_transport(load_fixture('search_books_martian.json'), mapping)
+        results = _Results()
+        agent.AudiobookAlbum().search(
+            results,
+            album_media(filename='The%20Martian%20B00B5HZGUG'),
+            plex_shim.Locale.Language.English,
+            False)
+        self.assertEqual(len(results.appended), 1)
+        self.assertEqual(results.appended[0].id, 'book.WQQDcMBQ3qUT')
+        asin_reqs = [req for req in HTTP.requests
+                     if '/audiobooks/external/audible/' in req[0]]
+        self.assertEqual(len(asin_reqs), api_client.MAX_ATTEMPTS)
+        search_reqs = [req for req in HTTP.requests
+                       if req[0] == BASE + '/search']
+        self.assertEqual(len(search_reqs), 1)
+        self.assertEqual(json.loads(search_reqs[0][3])['q'], 'The Martian')
 
     def test_stored_guid_appends_single_score_100(self):
         install_transport(None)
@@ -1209,6 +1270,42 @@ class TestArtistSearchAndUpdate(unittest.TestCase):
         search_reqs = [req for req in HTTP.requests
                        if req[0] == BASE + '/search']
         self.assertEqual(search_reqs, [])
+
+    def test_manual_asin_outage_falls_through_to_name_search(self):
+        mapping = default_mapping()
+        mapping[BASE + '/people?external=Audible%3AB00G0WYW92&take=2'] = (
+            500, '')
+        install_transport(load_fixture('search_people_andy_weir.json'),
+                          mapping=mapping)
+        results = _Results()
+        agent.AudiobookArtist().search(
+            results, artist_media(artist='Andy Weir - B00G0WYW92'),
+            plex_shim.Locale.Language.English, True)
+        self.assertEqual([r.id for r in results.appended],
+                         ['person.ypMPwXzWXaiX'])
+        search_reqs = [req for req in HTTP.requests
+                       if req[0] == BASE + '/search']
+        self.assertEqual(len(search_reqs), 1)
+        self.assertEqual(json.loads(search_reqs[0][3])['q'], 'Andy Weir')
+
+    def test_stored_guid_ambiguous_stops_name_search(self):
+        hits = load_fixture('person_external_resolve_B00G0WYW92.json')
+        hit2 = dict(hits[0])
+        hit2['id'] = 'otherPerson123'
+        mapping = default_mapping()
+        mapping[BASE + '/people?external=Audible%3AB00G0WYW92&take=2'] = (
+            200, api_body(hits + [hit2]))
+        install_transport(load_fixture('search_people_andy_weir.json'),
+                          mapping=mapping)
+        results = _Results()
+        agent.AudiobookArtist().search(
+            results,
+            artist_media(tree=guid_tree(
+                'com.plexapp.agents.audnexus://B00G0WYW92?lang=en')),
+            plex_shim.Locale.Language.English, False)
+        self.assertEqual(results.appended, [])
+        self.assertEqual([req for req in HTTP.requests
+                          if req[0] == BASE + '/search'], [])
 
     def test_stored_guid_unavailable_stops_without_search(self):
         mapping = default_mapping()

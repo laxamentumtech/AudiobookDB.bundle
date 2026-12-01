@@ -333,6 +333,29 @@ class TestResolveAsinBook(unittest.TestCase):
             api_client.resolve_asin_book('BBBBBBBBBB'),
             (None, None, api_client.LOOKUP_UNAVAILABLE))
 
+    def test_non_text_matched_release_id_is_unusable(self):
+        install_transport({
+            BASE + '/audiobooks/external/audible/BBBBBBBBBB':
+                (200, '{"id": "book-id", "matchedReleaseId": 42}'),
+        })
+        self.assertEqual(
+            api_client.resolve_asin_book('BBBBBBBBBB'),
+            (None, None, api_client.LOOKUP_UNAVAILABLE))
+
+    def test_absent_or_empty_matched_release_id_is_work_level(self):
+        for payload in ('{"id": "book-id"}',
+                        '{"id": "book-id", "matchedReleaseId": null}',
+                        '{"id": "book-id", "matchedReleaseId": ""}'):
+            install_transport({
+                BASE + '/audiobooks/external/audible/BBBBBBBBBB':
+                    (200, payload),
+            })
+            resolved, matched, status = api_client.resolve_asin_book(
+                'BBBBBBBBBB')
+            self.assertEqual(resolved['id'], 'book-id')
+            self.assertIn(matched, (None, ''))
+            self.assertEqual(status, api_client.LOOKUP_OK)
+
     def test_missing_id_is_unusable(self):
         install_transport({
             BASE + '/audiobooks/external/audible/BBBBBBBBBB':
@@ -414,6 +437,35 @@ class TestResolveAsinPerson(unittest.TestCase):
 
 
 class TestDetailAndGetters(unittest.TestCase):
+    def test_get_person_status_404_is_terminal(self):
+        install_transport({BASE + '/people/absent-id': (404, '')})
+        self.assertEqual(api_client.get_person_status('absent-id'),
+                         (None, 404))
+        self.assertEqual(len(HTTP.requests), 1)
+
+    def test_get_person_status_validates_asin_detail_shape(self):
+        for payload in (
+                '[]',
+                '{"name": "Example"}',
+                '{"id": 42}',
+                '{"id": "person-id", "external": {}}',
+                '{"id": "person-id", "external": ["not-an-object"]}',
+                '{"id": "person-id", "external": '
+                '[{"itemId": "B00G0WYW92", "category": "Audible"}]}'):
+            install_transport({BASE + '/people/person-id': (200, payload)})
+            self.assertEqual(api_client.get_person_status('person-id'),
+                             (None, 200))
+        for payload in ('{"id": "person-id", "name": "Example"}',
+                        '{"id": "person-id", "name": "Example", '
+                        '"external": null}',
+                        '{"id": "person-id", "external": [{}, '
+                        '{"itemId": "B00G0WYW92", "category": '
+                        '{"title": "Audible"}}]}'):
+            install_transport({BASE + '/people/person-id': (200, payload)})
+            person, status = api_client.get_person_status('person-id')
+            self.assertEqual(person['id'], 'person-id')
+            self.assertEqual(status, 200)
+
     def test_get_book(self):
         book = load_fixture('book_detail_WQQDcMBQ3qUT.json')
         install_transport({BASE + '/books/WQQDcMBQ3qUT': (200, api_body(book))})
@@ -1011,6 +1063,49 @@ class TestEagerCodedError(unittest.TestCase):
         # The coded status survives the retry loop (not None/unknown).
         self.assertEqual(status, 500)
         self.assertEqual(len(HTTP.requests), api_client.MAX_ATTEMPTS)
+
+    def test_coded_status_is_cleared_by_uncoded_failures(self):
+        from plex_shim import HTTPError
+        calls = {'n': 0}
+
+        def transport(url, method='GET', headers=None, data=None):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise HTTPError(url, 500, 'Server Error', None, None)
+            raise IOError('connection reset')
+
+        install_transport({})
+        HTTP.transport = transport
+        data, status = api_client.make_request_status(BASE + '/x')
+        self.assertIsNone(data)
+        self.assertIsNone(status)
+        self.assertEqual(calls['n'], api_client.MAX_ATTEMPTS)
+
+    def test_coded_status_is_cleared_by_missing_responses(self):
+        from plex_shim import HTTPError
+        calls = {'n': 0}
+
+        def request(url, method='GET', headers=None, data=None,
+                    timeout=None, sleep=None, lazy=None):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise HTTPError(url, 500, 'Server Error', None, None)
+            return None
+
+        install_transport({})
+        had_request_override = 'Request' in HTTP.__dict__
+        old_request = HTTP.__dict__.get('Request')
+        HTTP.Request = request
+        try:
+            response, status = api_client.request_with_retries(BASE + '/x')
+        finally:
+            if had_request_override:
+                HTTP.Request = old_request
+            else:
+                del HTTP.Request
+        self.assertIsNone(response)
+        self.assertIsNone(status)
+        self.assertEqual(calls['n'], api_client.MAX_ATTEMPTS)
 
     def test_eager_coded_404_resolve_is_missing(self):
         from plex_shim import HTTPError

@@ -360,34 +360,27 @@ class TestFileAsinHints(unittest.TestCase):
         self.assertEqual(tool.results.appended[0].id,
                          'book.WQQDcMBQ3qUT.release.dPL9fC7YnK8X')
 
-    def test_file_asin_unavailable_stops_without_fallback(self):
-        # A 500 from the file-ASIN lookup is an outage, not a catalog
-        # miss: the automatic path stops for the item, no title search.
+    def test_file_asin_unavailable_falls_through(self):
+        # A filename ASIN outage is not authoritative, so the caller can
+        # continue to the title search.
         install_transport({
             BASE + '/audiobooks/external/audible/B00B5HZGUG': (500, ''),
         })
         tool = make('books', FakeMedia(filename='B00B5HZGUG'))
-        self.assertTrue(tool.check_for_asin())
+        self.assertFalse(tool.check_for_asin())
         self.assertEqual(tool.results.appended, [])
-        search_reqs = [req for req in HTTP.requests
-                       if req[0] == BASE + '/search']
-        self.assertEqual(search_reqs, [])
         self.assertEqual(
             len(self._asin_requests()), api_client.MAX_ATTEMPTS)
 
-    def test_typed_asin_unavailable_stops(self):
-        # A 500 from a typed-ASIN lookup stops the automatic path the
-        # same way a stored-ASIN outage does.
+    def test_typed_asin_unavailable_falls_through(self):
+        # A failed typed-ASIN lookup leaves normal text search available.
         install_transport({
             BASE + '/audiobooks/external/audible/A000000001': (500, ''),
         })
         tool = make('books', FakeMedia(album='Title A000000001'),
                     manual=True)
-        self.assertTrue(tool.check_for_asin())
+        self.assertFalse(tool.check_for_asin())
         self.assertEqual(tool.results.appended, [])
-        search_reqs = [req for req in HTTP.requests
-                       if req[0] == BASE + '/search']
-        self.assertEqual(search_reqs, [])
         self.assertEqual(
             len(self._asin_requests()), api_client.MAX_ATTEMPTS)
 
@@ -544,7 +537,7 @@ class TestStoredPlexGuidPeople(unittest.TestCase):
         self.assertEqual(tool.results.appended[0].id,
                          'person.ypMPwXzWXaiX')
 
-    def test_stored_guid_ambiguous_falls_through(self):
+    def test_stored_guid_ambiguous_stops_automatic_search(self):
         hits = load_fixture('person_external_resolve_B00G0WYW92.json')
         hit2 = dict(hits[0])
         hit2['id'] = 'otherPerson123'
@@ -554,7 +547,7 @@ class TestStoredPlexGuidPeople(unittest.TestCase):
         })
         tool = make('authors', FakeMedia(tree=FakeTree(
             guid='com.plexapp.agents.audnexus://B00G0WYW92?lang=en')))
-        self.assertFalse(tool.check_for_asin())
+        self.assertTrue(tool.check_for_asin())
         self.assertEqual(tool.results.appended, [])
 
     def test_stored_guid_unconfirmed_detail_falls_through(self):
@@ -634,19 +627,16 @@ class TestCheckForAsinPeople(unittest.TestCase):
         self.assertFalse(tool.check_for_asin())
         self.assertEqual(tool.results.appended, [])
 
-    def test_manual_typed_person_asin_unavailable_stops(self):
-        # A 500 from the people lookup for a typed author ASIN stops the
-        # search: no result is appended and no /search request is made.
+    def test_manual_typed_person_asin_unavailable_falls_through(self):
+        # A failed person-ASIN lookup returns control to the caller's
+        # existing name search. The helper itself appends no result.
         install_transport({
             BASE + '/people?external=Audible%3AB00G0WYW92&take=2': (500, ''),
         })
-        tool = make('authors', FakeMedia(artist='Andy Weir B00G0WYW92'),
+        tool = make('authors', FakeMedia(artist='Andy Weir [B00G0WYW92]'),
                     manual=True)
-        self.assertTrue(tool.check_for_asin())
+        self.assertFalse(tool.check_for_asin())
         self.assertEqual(tool.results.appended, [])
-        search_reqs = [req for req in HTTP.requests
-                       if req[0] == BASE + '/search']
-        self.assertEqual(search_reqs, [])
         people_reqs = [req for req in HTTP.requests
                        if req[0] ==
                        BASE + '/people?external=Audible%3AB00G0WYW92&take=2']
@@ -662,13 +652,12 @@ class TestCheckForAsinPeople(unittest.TestCase):
                     load_fixture('person_external_resolve_B00G0WYW92.json'))),
             BASE + '/people/ypMPwXzWXaiX': (404, ''),
         })
-        tool = make('authors', FakeMedia(artist='Andy Weir B00G0WYW92'),
+        tool = make('authors', FakeMedia(artist='Andy Weir [B00G0WYW92]'),
                     manual=True)
         self.assertFalse(tool.check_for_asin())
         self.assertEqual(tool.results.appended, [])
-        # Resolve (1) + detail fetches (MAX_ATTEMPTS each, one person).
-        self.assertEqual(
-            len(HTTP.requests), 1 + api_client.MAX_ATTEMPTS)
+        # Resolve and one terminal detail 404; do not retry the 404.
+        self.assertEqual(len(HTTP.requests), 2)
 
     def test_artist_404_returns_false(self):
         install_transport({})

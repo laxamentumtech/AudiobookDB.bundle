@@ -596,6 +596,37 @@ class TestArtistResolve(unittest.TestCase):
         self.assertEqual(meta.title, None)
         self.assertEqual(meta.summary, None)
 
+    def test_legacy_asin_detail_404_is_terminal(self):
+        install_transport({
+            BASE + '/people?external=Audible%3AB00G0WYW92&take=2': (
+                200, api_body(
+                    load_fixture('person_external_resolve_B00G0WYW92.json'))),
+        })
+        meta = FakeMetadata('B00G0WYW92')
+        tool = make_artist('B00G0WYW92', metadata=meta)
+        self.assertFalse(tool.resolve_item())
+        self.assertEqual(meta.id, 'B00G0WYW92')
+        self.assertIsNone(meta.title)
+        detail_reqs = [req for req in HTTP.requests
+                       if req[0] == BASE + '/people/ypMPwXzWXaiX']
+        self.assertEqual(len(detail_reqs), 1)
+
+    def test_legacy_asin_malformed_detail_leaves_id_unchanged(self):
+        malformed = load_fixture(PERSON_DETAIL)
+        malformed['external'] = 'not-a-list'
+        install_transport({
+            BASE + '/people?external=Audible%3AB00G0WYW92&take=2': (
+                200, api_body(
+                    load_fixture('person_external_resolve_B00G0WYW92.json'))),
+            BASE + '/people/ypMPwXzWXaiX': (200, api_body(malformed)),
+        })
+        meta = FakeMetadata('B00G0WYW92')
+        tool = make_artist('B00G0WYW92', metadata=meta)
+        self.assertFalse(tool.resolve_item())
+        self.assertEqual(meta.id, 'B00G0WYW92')
+        self.assertIsNone(meta.title)
+        self.assertIsNone(meta.summary)
+
     def test_unavailable_leaves_untouched(self):
         install_transport({
             BASE + '/people?external=Audible%3AB00G0WYW92&take=2':

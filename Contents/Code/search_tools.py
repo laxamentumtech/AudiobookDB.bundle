@@ -571,6 +571,11 @@ class SearchTool:
                     return True
                 if self.stop_on_unavailable(stored_asin, status):
                     return True
+                if status == api_client.LOOKUP_AMBIGUOUS:
+                    # A saved artist ASIN can identify several people. Do
+                    # not replace that prior match with a name-only result;
+                    # leave the item for Fix Match.
+                    return True
 
         # Check scanner file hints for an ASIN if content type is books. A
         # manual (Fix Match) query takes precedence over those hints, so
@@ -589,8 +594,6 @@ class SearchTool:
             if asins:
                 log.info('ASIN found in file metadata')
                 appended, status = self.append_quick_match_book(asins[0])
-                if self.stop_on_unavailable(asins[0], status):
-                    return True
                 return appended
 
         # Check search query for an ID. The album fallback also runs in
@@ -621,15 +624,11 @@ class SearchTool:
             log.info('ASIN found in manual search')
             if self.content_type == 'books':
                 appended, status = self.append_quick_match_book(asin)
-                if self.stop_on_unavailable(asin, status):
-                    return True
                 return appended
             # Automatic person search must not guess.
             if not self.manual:
                 return False
             appended, status = self.append_quick_match_person(asin)
-            if self.stop_on_unavailable(asin, status):
-                return True
             return appended
 
         return False

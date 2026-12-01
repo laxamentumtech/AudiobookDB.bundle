@@ -127,7 +127,11 @@ releases.
 
 ## Quick match
 
-Enter an ASIN in the manual search field and the agent resolves it directly, skipping normal search. For automatic matching, the agent first reads the item's current Plex GUID. If the item still carries the previous Audnexus match, the agent resolves that stored ASIN before any filename or title search. It also checks the scanner filename and all file parts supplied by Plex for ASINs. A stored GUID that conflicts with a distinct file ASIN is left for Fix Match. A confirmed 404 falls through to the next source; an unavailable lookup stops the automatic path for that item. Manual input overrides both automatic sources:
+Enter an ASIN in the manual search field and the agent resolves it directly, skipping normal search. If that lookup misses or is unavailable, the agent uses the existing title or name search.
+
+For automatic matching, the agent first reads the item's current Plex GUID. If the item still carries the previous Audnexus match, the agent resolves that stored ASIN before any filename or title search. A confirmed 404 falls through to the next source. An unavailable lookup of this saved ASIN stops automatic matching, so an outage cannot replace the prior match. If a saved artist ASIN returns multiple people, the agent stops and leaves the choice to Fix Match.
+
+The agent also checks the scanner filename and all file parts supplied by Plex for ASINs. A failed filename ASIN lookup falls back to title search. A stored GUID that conflicts with a distinct file ASIN is left for Fix Match. Manual input overrides both automatic sources:
 
 - `B0XXXXXXXX` — an Audible ASIN, resolved through
   `GET /audiobooks/external/audible/{ASIN}` (albums) or
@@ -154,7 +158,7 @@ Cases that are left untouched and reported in the log:
 
 - An ASIN not in the AudiobookDB catalog — add the external link to AudiobookDB and retry.
 - A stored GUID that conflicts with a different file ASIN, or an artist ASIN that resolves to multiple people — use **Fix Match** (or enter the person ID manually) to decide before the ID can be rewritten.
-- A lookup that cannot be completed (auth, throttling, transport, server) — the item is left untouched and the automatic search stops for that item. Retry after the service recovers; do not treat it as a catalog miss.
+- During an update, a lookup that cannot be completed (auth, throttling, transport, server) leaves the existing metadata and ID unchanged. Automatic search behavior depends on the source: an unavailable saved-GUID lookup stops matching, while a filename or manual ASIN failure falls back to name search. Retry after the service recovers; do not treat an outage as a catalog miss.
 
 ## Source installation
 
