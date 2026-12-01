@@ -158,7 +158,7 @@ Cases that are left untouched and reported in the log:
 
 - An ASIN not in the AudiobookDB catalog — add the external link to AudiobookDB and retry.
 - A stored GUID that conflicts with a different file ASIN, or an artist ASIN that resolves to multiple people — use **Fix Match** (or enter the person ID manually) to decide before the ID can be rewritten.
-- During an update, a lookup that cannot be completed (auth, throttling, transport, server) leaves the existing metadata and ID unchanged. Automatic search behavior depends on the source: an unavailable saved-GUID lookup stops matching, while a filename or manual ASIN failure falls back to name search. Retry after the service recovers; do not treat an outage as a catalog miss.
+- An ASIN that cannot be resolved or an artist detail that cannot be fetched leaves the existing metadata and ID unchanged. If an album ASIN resolves but its release detail cannot be fetched, the update can save a work-only ID. Use **Fix Match** to select a recording later.
 
 ## Source installation
 
