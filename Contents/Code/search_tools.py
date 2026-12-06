@@ -1147,6 +1147,17 @@ class ArtistSearchTool(SearchTool):
 # ranges and fractional positions in titles are not single book numbers.
 BOOK_NUMBER = re.compile(r'^(.+?)[\s,:]+(?:book\s*#?\s*)?([0-9]{1,3})$',
                          re.IGNORECASE)
+# A spelled-out position (one to ten) is a book number only after an
+# explicit keyword. A bare trailing word ("Saga Three") and a word inside
+# a title ("The Three-Body Problem") are text, not positions.
+WORD_BOOK_NUMBER = re.compile(
+    r'^(.+?)[\s,:]+(?:book|volume|number)\s+'
+    r'(one|two|three|four|five|six|seven|eight|nine|ten)\s*$',
+    re.IGNORECASE)
+WORD_BOOK_POSITIONS = {
+    'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+    'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+}
 NON_BOOK_SUFFIX = re.compile(u'(?:\\b(?:vol\\.?|volume|pack|to|through|and|books)'
                              u'\\s*\\.?$|[0-9]\\s*[-&./:\u2013\u2014]+\\s*$)',
                              re.IGNORECASE)
@@ -1227,6 +1238,17 @@ def book_number(title):
         if not NON_BOOK_SUFFIX.search(stem) and not re.search(
                 r'[0-9][.,:]\s*[0-9]+$', title):
             return match_text(stem), int(match.group(2))
+        return match_text(title), None
+    # Spelled-out positions ("Book Three", "Volume Three", "Number Three")
+    # name a book only through the keyword; the numeric path above keeps
+    # its existing guards, including the abstention on an unbracketed
+    # numeric "Volume 2" (a volume index, not necessarily a book ordinal).
+    match = WORD_BOOK_NUMBER.match(title)
+    if match:
+        stem = match.group(1).rstrip()
+        if not NON_BOOK_SUFFIX.search(stem):
+            return match_text(stem), WORD_BOOK_POSITIONS[
+                match.group(2).lower()]
     return match_text(title), None
 
 
@@ -1439,7 +1461,8 @@ def series_supports_number(series, number):
 def requested_book_number(name):
     """
         The book number the local album name asks for: the number from
-        ``book_number`` (a trailing bare number or "Book N"), else the
+        ``book_number`` (a trailing bare number, "Book N", or a
+        spelled-out word after Book/Volume/Number), else the
         number of a trailing bracketed volume marker ("(Vol.1)",
         "[Volume 2]", "{Volume 3}"). The query cleanup drops the marker,
         so the hint reads it from the raw name. None when the name

@@ -18,7 +18,7 @@ import __init__ as agent  # noqa: E402
 from search_tools import (  # noqa: E402
     SearchTool, AlbumSearchTool, ArtistSearchTool, ScoreTool,
     EDITION_TAG_LIMIT, edition_tags, image_thumb, release_publisher,
-    release_year,
+    release_year, book_number, requested_book_number,
     series_name_in_text, series_supports_number, series_hint_eligible,
 )
 
@@ -492,6 +492,43 @@ class TestSearchToolHelpers(unittest.TestCase):
         tool = make_artist(FakeMedia(title='Some Title'))
         tool.validate_author_name()
         self.assertEqual(tool.media.artist, 'Some Title')
+
+
+class TestBookNumber(unittest.TestCase):
+    def test_spelled_out_positions_match_numeric_forms(self):
+        # One to ten after Book, Volume or Number is the same position as
+        # the numeric form, so the conflict gate and series hint read it.
+        self.assertEqual(book_number('Saga Book Three'), ('saga', 3))
+        self.assertEqual(book_number('Saga Volume Three'),
+                         book_number('Saga Book 3'))
+        self.assertEqual(book_number('Saga Number Ten'), ('saga', 10))
+        self.assertEqual(book_number('Saga: Book One'), ('saga', 1))
+        self.assertEqual(requested_book_number('Saga Book Three'), 3)
+
+    def test_words_without_a_position_keyword_are_text(self):
+        # A word inside a title, a bare trailing word, and a word beyond
+        # ten are not positions.
+        self.assertEqual(book_number('The Three-Body Problem'),
+                         ('thethreebodyproblem', None))
+        self.assertIsNone(requested_book_number('The Three-Body Problem'))
+        self.assertEqual(book_number('Saga Three'), ('sagathree', None))
+        self.assertEqual(book_number('Saga Book Eleven'),
+                         ('sagabookeleven', None))
+        self.assertEqual(book_number('Saga Book Three Hundred'),
+                         ('sagabookthreehundred', None))
+
+    def test_numeric_bracket_and_range_forms_are_unchanged(self):
+        self.assertEqual(book_number('Saga Book 3'), ('saga', 3))
+        self.assertEqual(book_number('Saga 3'), ('saga', 3))
+        self.assertEqual(book_number('Saga Book #3'), ('saga', 3))
+        self.assertEqual(requested_book_number('Saga (Vol. 2)'), 2)
+        self.assertEqual(requested_book_number('Saga Vol. 2'), 2)
+        # Unbracketed numeric volume text keeps its abstention in the
+        # book-number parser; ranges and years stay unknown.
+        self.assertEqual(book_number('Saga Volume 3'),
+                         ('sagavolume3', None))
+        self.assertEqual(book_number('Saga Books 1-3'),
+                         ('sagabooks13', None))
 
 
 class TestAlbumSearchToolBody(unittest.TestCase):
@@ -1390,6 +1427,21 @@ class TestScoreTool(unittest.TestCase):
         self.assertEqual(
             self.score_book('Cancion 2', u'Canci\u00f3n 2')[0]['score'], 98)
 
+    def test_spelled_out_book_number_uses_the_conflict_gate(self):
+        # 'Book Three' is position 3: a position-1 membership contradicts
+        # it and is skipped in an automatic search, while a position-3
+        # membership passes.
+        one = [{'title': 'Warlock', 'position': {
+            'status': 'complete', 'spans': [{'start': 1, 'end': 1}]}}]
+        three = [{'title': 'Warlock', 'position': {
+            'status': 'complete', 'spans': [{'start': 3, 'end': 3}]}}]
+        self.assertEqual(
+            self.score_book('Warlock: Book Three', 'Warlock',
+                            seriesWithId=one), [])
+        self.assertEqual(
+            self.score_book('Warlock: Book Three', 'Warlock',
+                            seriesWithId=three)[0]['id'], 'book.abc')
+
     def test_range_can_cover_query_even_when_first_ordinal_differs(self):
         series = [{'title': 'Saga', 'ordinal': '1', 'position': {
             'status': 'complete', 'spans': [{'start': 1, 'end': 3}],
@@ -1852,6 +1904,22 @@ class TestSeriesHint(unittest.TestCase):
         ]}
         self.assertTrue(series_hint_eligible(
             'Everybody Loves Large Chests (Vol.1)', candidate2))
+
+    def test_spelled_out_book_number_contradicts_the_hint(self):
+        # 'Book Three' is a requested number, so a membership at position
+        # 1 withholds the hint and a position-3 membership grants it.
+        conflict = {'series': [
+            {'title': 'Warlock',
+             'position': {'status': 'complete',
+                          'spans': [{'start': 1, 'end': 1}]}}]}
+        support = {'series': [
+            {'title': 'Warlock',
+             'position': {'status': 'complete',
+                          'spans': [{'start': 3, 'end': 3}]}}]}
+        self.assertFalse(series_hint_eligible('Warlock: Book Three',
+                                              conflict))
+        self.assertTrue(series_hint_eligible('Warlock: Book Three',
+                                             support))
 
     def test_all_matching_memberships_are_checked(self):
         # A contradiction later in the list still withholds the hint, in
