@@ -222,11 +222,11 @@ class TestAlbumSearch(unittest.TestCase):
             },
         ]
 
-    def _search(self, hits, manual):
+    def _search(self, hits, manual, **medium):
         install_transport(hits)
         results = _Results()
         agent.AudiobookAlbum().search(
-            results, album_media(), plex_shim.Locale.Language.English,
+            results, album_media(**medium), plex_shim.Locale.Language.English,
             manual)
         return results.appended
 
@@ -743,6 +743,38 @@ class TestAlbumSearch(unittest.TestCase):
         # Base 100 (title 0, author 0, index 0): the cap blocks the
         # boost, so the score stays exactly 100.
         self.assertEqual(results.appended[0].score, 100)
+
+    def test_spelled_out_book_number_gates_automatic_selection(self):
+        # 'Book Three' must reach the conflict gate: the position-1 hit
+        # is skipped and the position-3 hit stays selectable. Manual
+        # search is unchanged and still shows both hits.
+        one = dict(self._hit_without_narrator('aaaaaaaaaaaa', 'Warlock'),
+                   seriesWithId=[{'title': 'Warlock', 'position': {
+                       'status': 'complete',
+                       'spans': [{'start': 1, 'end': 1}]}}])
+        three = dict(self._hit_without_narrator('bbbbbbbbbbbb', 'Warlock'),
+                     seriesWithId=[{'title': 'Warlock', 'position': {
+                         'status': 'complete',
+                         'spans': [{'start': 3, 'end': 3}]}}])
+        appended = self._search([one, three], manual=False,
+                                album='Warlock: Book Three')
+        self.assertEqual([r.id for r in appended], ['book.bbbbbbbbbbbb'])
+        manual = self._search([one, three], manual=True,
+                              album='Warlock: Book Three')
+        self.assertEqual(sorted(r.id for r in manual),
+                         ['book.aaaaaaaaaaaa', 'book.bbbbbbbbbbbb'])
+
+    def test_spelled_out_book_number_without_matching_position_selects_nothing(
+            self):
+        # With only a position-1 hit available, automatic matching must
+        # not fall back to title and author distance.
+        one = dict(self._hit_without_narrator('aaaaaaaaaaaa', 'Warlock'),
+                   seriesWithId=[{'title': 'Warlock', 'position': {
+                       'status': 'complete',
+                       'spans': [{'start': 1, 'end': 1}]}}])
+        self.assertEqual(
+            self._search([one], manual=False, album='Warlock: Book Three'),
+            [])
 
     def test_auto_search_ignores_series_hint(self):
         # Automatic matching keeps byte-identical scores: no hint pass.
